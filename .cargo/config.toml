@@ -1,0 +1,3 @@
+[alias]
+# Run the CLI directly from the repository root: `cargo rect doctor`, `cargo rect status`.
+rect = "run --quiet --"

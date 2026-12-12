@@ -1,88 +1,89 @@
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use crossbeam_channel::{Sender, bounded};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
+};
 use windows::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT, SetConsoleCtrlHandler};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::RemoteDesktop::{
     NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification, WTSUnRegisterSessionNotification,
 };
-use windows::Win32::System::Threading::{CREATE_NO_WINDOW, DETACHED_PROCESS};
+use windows::Win32::System::Threading::{CREATE_NO_WINDOW, CreateMutexW, DETACHED_PROCESS};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetMessageW,
-    MSG, PostMessageW, PostQuitMessage, RegisterClassW, TranslateMessage, WM_APP, WM_CLOSE,
-    WM_DESTROY, WM_DISPLAYCHANGE, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+    MSG, PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, PostMessageW, PostQuitMessage,
+    RegisterClassW, TranslateMessage, WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE,
+    WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
     WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
-use windows::core::{BOOL, PCWSTR};
+use windows::core::{BOOL, PCWSTR, w};
 
 use crate::actions::WindowAction;
+use crate::autostart::{self, AutostartStatus};
+use crate::logging;
 use crate::win32::dpi::init_dpi_awareness;
 use crate::win32::hook::{KeyboardHook, reset_modifiers};
 use crate::win32::system::{is_process_elevated, is_windows_snap_enabled};
 use crate::win32::window::{WindowManager, enumerate_monitors};
 
-const IPC_CLASS_NAME: &[u16] = &[
-    b'R' as u16,
-    b'e' as u16,
-    b'c' as u16,
-    b't' as u16,
-    b'a' as u16,
-    b'n' as u16,
-    b'g' as u16,
-    b'l' as u16,
-    b'e' as u16,
-    b'W' as u16,
-    b'i' as u16,
-    b'n' as u16,
-    b'I' as u16,
-    b'p' as u16,
-    b'c' as u16,
-    0,
-];
-const IPC_WINDOW_TITLE: &[u16] = &[
-    b'R' as u16,
-    b'e' as u16,
-    b'c' as u16,
-    b't' as u16,
-    b'D' as u16,
-    b'a' as u16,
-    b'e' as u16,
-    b'm' as u16,
-    b'o' as u16,
-    b'n' as u16,
-    0,
-];
+const IPC_CLASS_NAME: PCWSTR = w!("RectangleWinIpc");
+const IPC_WINDOW_TITLE: PCWSTR = w!("RectDaemon");
+const DAEMON_MUTEX_NAME: PCWSTR = w!("Local\\RectangleWinDaemonMutex");
 
 const WM_APP_EXEC_ACTION: u32 = WM_APP + 1;
+const WM_APP_REINSTALL_HOOK: u32 = WM_APP + 2;
 
 static IPC_ACTION_TX: OnceLock<Sender<Option<WindowAction>>> = OnceLock::new();
 static DAEMON_HWND: AtomicIsize = AtomicIsize::new(0);
+static HOOK_REINSTALL_PENDING: AtomicBool = AtomicBool::new(false);
+
+struct InstanceMutex(HANDLE);
+
+impl InstanceMutex {
+    fn acquire() -> Result<Option<Self>> {
+        let handle = unsafe { CreateMutexW(None, false, DAEMON_MUTEX_NAME) }
+            .context("CreateMutexW failed")?;
+        if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+            return Ok(None);
+        }
+        Ok(Some(Self(handle)))
+    }
+}
+
+impl Drop for InstanceMutex {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.0);
+        }
+    }
+}
 
 pub(crate) fn find_daemon_window() -> Option<HWND> {
     unsafe {
-        FindWindowW(
-            PCWSTR(IPC_CLASS_NAME.as_ptr()),
-            PCWSTR(IPC_WINDOW_TITLE.as_ptr()),
-        )
-        .ok()
-        .filter(|h| !h.0.is_null())
+        FindWindowW(IPC_CLASS_NAME, IPC_WINDOW_TITLE)
+            .ok()
+            .filter(|h| !h.0.is_null())
     }
 }
 
 pub(crate) fn start_detached() -> Result<()> {
     if find_daemon_window().is_some() {
-        bail!("rect daemon is already running (use `rect stop` first)");
+        bail!("rect daemon is already running (use `rect stop` or `rect restart`)");
     }
 
     let exe = std::env::current_exe().context("failed to locate current executable")?;
     Command::new(exe)
-        .args(["start", "--foreground"])
+        .args(["start", "--daemon"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -94,12 +95,12 @@ pub(crate) fn start_detached() -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn run_foreground() -> Result<()> {
+pub(crate) fn run_daemon() -> Result<()> {
     init_dpi_awareness();
 
-    if find_daemon_window().is_some() {
+    let Some(_mutex) = InstanceMutex::acquire()? else {
         bail!("rect daemon is already running");
-    }
+    };
 
     let (tx, rx) = bounded::<Option<WindowAction>>(64);
     let _ = IPC_ACTION_TX.set(tx.clone());
@@ -126,7 +127,7 @@ pub(crate) fn run_foreground() -> Result<()> {
         }
     }
 
-    let hook = KeyboardHook::install(tx.clone())?;
+    let mut hook = KeyboardHook::install(tx.clone())?;
     tracing::info!("rect daemon running (Ctrl+Alt bindings active, Win+Snap shortcuts suppressed)");
 
     unsafe {
@@ -134,6 +135,13 @@ pub(crate) fn run_foreground() -> Result<()> {
         while GetMessageW(&raw mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&raw const msg);
             DispatchMessageW(&raw const msg);
+
+            if HOOK_REINSTALL_PENDING.swap(false, Ordering::AcqRel) {
+                match hook.reinstall() {
+                    Ok(()) => tracing::info!("reinstalled WH_KEYBOARD_LL after power resume"),
+                    Err(err) => tracing::error!("failed to reinstall keyboard hook: {err:#}"),
+                }
+            }
         }
         let _ = WTSUnRegisterSessionNotification(ipc_hwnd);
         let _ = DestroyWindow(ipc_hwnd);
@@ -158,6 +166,24 @@ pub(crate) fn stop_daemon() -> Result<()> {
         println!("rect daemon is not running");
     }
     Ok(())
+}
+
+pub(crate) fn restart_daemon() -> Result<()> {
+    if let Some(hwnd) = find_daemon_window() {
+        unsafe {
+            PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0))
+                .context("failed to signal daemon to stop")?;
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while find_daemon_window().is_some() {
+            if Instant::now() >= deadline {
+                bail!("timed out waiting for previous rect daemon to exit");
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    start_detached()
 }
 
 pub(crate) fn print_status() {
@@ -192,6 +218,15 @@ pub(crate) fn run_doctor() {
 
     let daemon_running = find_daemon_window().is_some();
     let elevated = is_process_elevated();
+    let autostart = match autostart::query_status() {
+        AutostartStatus::NotInstalled => "not installed",
+        AutostartStatus::Installed { elevated: true } => "installed (elevated)",
+        AutostartStatus::Installed { elevated: false } => "installed (standard)",
+    };
+    let log_dir = logging::log_dir().map_or_else(
+        |_| "unavailable".to_owned(),
+        |path| path.display().to_string(),
+    );
     let native_snap = match is_windows_snap_enabled() {
         Some(true) => "enabled (Win+Arrow keys suppressed while rect runs)",
         Some(false) => "disabled in Windows Settings",
@@ -213,6 +248,8 @@ pub(crate) fn run_doctor() {
             "standard (Admin windows ignored under UIPI)"
         }
     );
+    println!("Autostart     : {autostart}");
+    println!("Log directory : {log_dir}");
     println!("Native Snap   : {native_snap}");
     println!("DPI awareness : Per-Monitor V2 enabled");
     println!("Monitors ({}) :", monitors.len());
@@ -259,17 +296,17 @@ fn create_ipc_window() -> Result<HWND> {
         let wc = WNDCLASSW {
             lpfnWndProc: Some(ipc_wnd_proc),
             hInstance: hinstance.into(),
-            lpszClassName: PCWSTR(IPC_CLASS_NAME.as_ptr()),
+            lpszClassName: IPC_CLASS_NAME,
             ..Default::default()
         };
         RegisterClassW(&raw const wc);
 
         // Hidden zero-size tool window: invisible in taskbar and Alt+Tab, yet receives
-        // broadcast notifications (WM_DISPLAYCHANGE) and WTS session lock/unlock events.
+        // broadcast notifications (WM_DISPLAYCHANGE, WM_POWERBROADCAST) and WTS events.
         let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW,
-            PCWSTR(IPC_CLASS_NAME.as_ptr()),
-            PCWSTR(IPC_WINDOW_TITLE.as_ptr()),
+            IPC_CLASS_NAME,
+            IPC_WINDOW_TITLE,
             WS_POPUP,
             0,
             0,
@@ -288,7 +325,7 @@ fn create_ipc_window() -> Result<HWND> {
 
 #[expect(
     clippy::cast_possible_truncation,
-    reason = "WTS session event codes in wparam are u32 constants"
+    reason = "WTS session and power event codes in wparam are u32 constants"
 )]
 unsafe extern "system" fn ipc_wnd_proc(
     hwnd: HWND,
@@ -305,6 +342,7 @@ unsafe extern "system" fn ipc_wnd_proc(
             }
             LRESULT(0)
         }
+        WM_APP_REINSTALL_HOOK => LRESULT(0),
         WM_WTSSESSION_CHANGE => {
             let event = wparam.0 as u32;
             if event == WTS_SESSION_LOCK || event == WTS_SESSION_UNLOCK {
@@ -312,6 +350,18 @@ unsafe extern "system" fn ipc_wnd_proc(
                 tracing::debug!(event, "session lock/unlock: reset modifier state");
             }
             LRESULT(0)
+        }
+        WM_POWERBROADCAST => {
+            let event = wparam.0 as u32;
+            if event == PBT_APMRESUMEAUTOMATIC || event == PBT_APMRESUMESUSPEND {
+                reset_modifiers();
+                HOOK_REINSTALL_PENDING.store(true, Ordering::Release);
+                unsafe {
+                    let _ = PostMessageW(Some(hwnd), WM_APP_REINSTALL_HOOK, WPARAM(0), LPARAM(0));
+                }
+                tracing::info!(event, "system resumed from sleep/hibernate");
+            }
+            LRESULT(1)
         }
         WM_DISPLAYCHANGE => {
             tracing::info!("display configuration changed");

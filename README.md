@@ -34,18 +34,26 @@ While the daemon runs, `WH_KEYBOARD_LL` eats these chords and injects an unassig
 
 The toolchain is pinned in [rust-toolchain.toml](rust-toolchain.toml) (Rust 1.100.1, edition 2024).
 
+Install `rect` onto `PATH` via Cargo, or run it from the repo root with the `cargo rect` alias in [.cargo/config.toml](.cargo/config.toml):
+
 ```powershell
-cargo build --release
+cargo install --path .
 ```
 
 | Command | What it does |
 | --- | --- |
-| `rect start` | Starts the daemon detached in the background |
-| `rect start --foreground` | Runs in the current terminal with logs (`Ctrl+C` stops cleanly) |
+| `rect start` | Starts the daemon detached in the background (logs to `%LOCALAPPDATA%\rect\data\logs`) |
+| `rect start --foreground` | Runs in the current terminal with stdout and file logs (`Ctrl+C` stops cleanly) |
+| `rect stop` | Signals the running daemon to unhook and exit |
+| `rect restart` | Stops the running daemon, waits for exit, and starts a fresh background instance |
 | `rect status` | Prints `running` or `stopped` |
 | `rect exec <action>` | Runs one action (for example `rect exec left-half`) via the daemon or directly |
-| `rect stop` | Signals the running daemon to unhook and exit |
-| `rect doctor` | Reports daemon state, elevation, native Snap setting, DPI mode and monitors |
+| `rect autostart install [--elevated]` | Registers a Windows Task Scheduler logon task (works on battery, no timeout) |
+| `rect autostart uninstall` | Removes the Windows Task Scheduler logon task |
+| `rect autostart status` | Prints whether the logon task is installed and its privilege level |
+| `rect logs [-n 40] [--path]` | Prints the tail of the newest daily log file, or the log directory path |
+| `rect completions <shell>` | Emits shell completions (`rect completions powershell`) |
+| `rect doctor` | Reports daemon state, privileges, autostart, log directory, Snap, DPI and monitors |
 
 ## Checks
 
@@ -57,8 +65,9 @@ cargo test
 
 ## Notes
 
-- **Elevated windows:** Windows UIPI blocks a standard-privilege process from moving elevated windows (Task Manager, Admin Terminal). `rect doctor` reports your privilege level; start `rect` from an elevated shell when you want Admin windows managed.
+- **Elevated windows:** Windows UIPI blocks a standard-privilege process from moving elevated windows (Task Manager, Admin Terminal). `rect doctor` reports your privilege level; run `rect autostart install --elevated` from an Administrator PowerShell (or start `rect` elevated) when you want Admin windows managed.
 - **Fullscreen bypass:** Borderless fullscreen windows and exclusive Direct3D apps are left alone.
+- **Sleep and lock resilience:** Modifier state resets on `Win+L` lock/unlock (`WM_WTSSESSION_CHANGE`), and `WH_KEYBOARD_LL` reinstalls automatically after sleep/hibernate (`WM_POWERBROADCAST`).
 
 ## Docs
 

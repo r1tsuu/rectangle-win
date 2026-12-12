@@ -16,15 +16,21 @@ path = "src/main.rs"
 anyhow = "1.0"
 # Subcommand and flag parsing for the `rect` CLI.
 clap = { version = "4.6", features = ["derive"] }
+# Shell completion generation (`rect completions powershell`).
+clap_complete = "4.6"
 # Non-blocking handoff from the WH_KEYBOARD_LL hook thread to the window worker thread.
 crossbeam-channel = "0.5"
+# Standard Windows `%LOCALAPPDATA%` path resolution for rotating daemon logs.
+directories = "6.0"
 # Structured diagnostics for the daemon and CLI.
 tracing = "0.1"
-# RUST_LOG filtering and terminal formatting for `tracing`.
+# Daily rotating log files with non-blocking background writer.
+tracing-appender = "0.2"
+# RUST_LOG filtering and layered stdout/file formatting for `tracing`.
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [target.'cfg(windows)'.dependencies]
-# Win32 hooks, DWM frame bounds, monitor enumeration, DPI, and session notifications.
+# Win32 hooks, DWM frame bounds, monitor enumeration, DPI, mutex, and session/power events.
 windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",

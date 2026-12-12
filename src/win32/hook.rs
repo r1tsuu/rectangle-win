@@ -43,6 +43,19 @@ impl KeyboardHook {
         };
         Ok(Self { handle })
     }
+
+    /// Reinstalls the low-level keyboard hook (e.g., after system resume from sleep/hibernate).
+    pub(crate) fn reinstall(&mut self) -> Result<()> {
+        unsafe {
+            let _ = UnhookWindowsHookEx(self.handle);
+        }
+        MOD_BITS.store(query_os_modifier_bits(), Ordering::Relaxed);
+        self.handle = unsafe {
+            SetWindowsHookExW(WH_KEYBOARD_LL, Some(low_level_keyboard_proc), None, 0)
+                .context("SetWindowsHookExW(WH_KEYBOARD_LL) reinstall failed")?
+        };
+        Ok(())
+    }
 }
 
 impl Drop for KeyboardHook {
