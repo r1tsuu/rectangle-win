@@ -1,59 +1,67 @@
 # rectangle-win (`rect`)
 
-Headless, CLI-only **Rectangle** window manager for Windows (US keyboard layout, strict `Ctrl + Alt` defaults).
+`rect` is a headless Windows port of [Rectangle](https://rectangleapp.com/) for a US keyboard. It maps macOS Rectangle shortcuts (`⌃⌥` to `Ctrl+Alt`) onto Windows window placement and swallows Windows' built-in Snap shortcuts (`Win+Arrows`, `Win+Z`) so they stop getting in the way.
 
-- Maps macOS Rectangle shortcuts (`⌃⌥` → `Ctrl + Alt`) directly to Windows window management.
-- Suppresses built-in Windows Snap shortcuts (`Win + Arrows`, `Win + Shift + Arrows`, `Win + Alt + Up/Down`, `Win + Z`) via a low-level keyboard hook (`WH_KEYBOARD_LL`) without triggering the Start Menu or breaking other `Win` shortcuts (`Win+R`, `Win+L`, etc.).
-- Compensates for invisible Windows 10/11 DWM drop-shadow borders (`DWMWA_EXTENDED_FRAME_BOUNDS`) and mixed-DPI multi-monitor setups.
+There is no GUI, tray icon or config file. All bindings are fixed to Rectangle's US defaults.
 
-## Keybindings (Rectangle Default, US Layout)
+## Shortcuts
 
-| Action | Shortcut | Notes |
-| :--- | :--- | :--- |
-| Left / Right / Top / Bottom Half | `Ctrl+Alt+←/→/↑/↓` | Repeated press cycles `1/2 → 2/3 → 1/3` |
-| Top-Left / Top-Right Quarter | `Ctrl+Alt+U` / `Ctrl+Alt+I` | |
-| Bottom-Left / Bottom-Right Quarter | `Ctrl+Alt+J` / `Ctrl+Alt+K` | |
-| First / Center / Last Third | `Ctrl+Alt+D` / `Ctrl+Alt+F` / `Ctrl+Alt+G` | |
-| First Two-Thirds / Last Two-Thirds | `Ctrl+Alt+E` / `Ctrl+Alt+T` | |
-| Maximize (Work Area) | `Ctrl+Alt+Enter` | Fits monitor work area (respects taskbar) |
-| Center | `Ctrl+Alt+C` | Keeps current size |
-| Restore (Undo) | `Ctrl+Alt+Backspace` | Restores pre-snap window rect |
-| Larger / Smaller | `Ctrl+Alt+=` / `Ctrl+Alt+-` | ±5% step resize |
-| Next / Previous Display | `Ctrl+Alt+Win+→` / `Ctrl+Alt+Win+←` | Preserves proportional position/size |
+| Action | Shortcut | Behaviour |
+| --- | --- | --- |
+| Left / right half | `Ctrl+Alt+←` / `Ctrl+Alt+→` | Repeated presses cycle `1/2 → 2/3 → 1/3` |
+| Top / bottom half | `Ctrl+Alt+↑` / `Ctrl+Alt+↓` | Splits active monitor work area vertically |
+| Quarters | `Ctrl+Alt+U` / `I` / `J` / `K` | Top-left, top-right, bottom-left, bottom-right |
+| Thirds | `Ctrl+Alt+D` / `F` / `G` | First, center, last third |
+| Two-thirds | `Ctrl+Alt+E` / `T` | First two-thirds, last two-thirds |
+| Maximize | `Ctrl+Alt+Enter` | Fills monitor work area without covering the taskbar |
+| Center | `Ctrl+Alt+C` | Keeps current size; works on fixed-size dialogs too |
+| Restore | `Ctrl+Alt+Backspace` | Restores pre-snap size, position or maximized state |
+| Larger / smaller | `Ctrl+Alt+=` / `Ctrl+Alt+-` | Resizes in 5% steps, clamped to the work area |
+| Next / previous display | `Ctrl+Alt+Win+→` / `←` | Moves proportionally across monitors and mixed DPIs |
 
-## Suppressed Windows Shortcuts
+## Suppressed Windows shortcuts
 
-- `Win + ← / → / ↑ / ↓`
-- `Win + Shift + ← / → / ↑ / ↓`
-- `Win + Alt + ↑ / ↓`
-- `Win + Z`
+While the daemon runs, `WH_KEYBOARD_LL` eats these chords and injects an unassigned `0xFF` mask key so releasing `Win` does not open the Start menu. Other `Win` shortcuts (`Win+R`, `Win+E`, `Win+L`, bare `Win` tap) pass through untouched.
 
-## CLI Usage
+| Suppressed chord | Native Windows action |
+| --- | --- |
+| `Win+←/→/↑/↓` | Snap left/right, maximize, restore/minimize |
+| `Win+Shift+←/→/↑/↓` | Move across monitors, vertical stretch/restore |
+| `Win+Alt+↑/↓` | Windows 11 top/bottom half snap |
+| `Win+Z` | Windows 11 Snap Layouts flyout |
+
+## Getting started
+
+The toolchain is pinned in [rust-toolchain.toml](rust-toolchain.toml) (Rust 1.100.1, edition 2024).
 
 ```powershell
-# Build release binary
 cargo build --release
+```
 
-# Run in the foreground (with logs)
-rect start --foreground
+| Command | What it does |
+| --- | --- |
+| `rect start` | Starts the daemon detached in the background |
+| `rect start --foreground` | Runs in the current terminal with logs (`Ctrl+C` stops cleanly) |
+| `rect status` | Prints `running` or `stopped` |
+| `rect exec <action>` | Runs one action (for example `rect exec left-half`) via the daemon or directly |
+| `rect stop` | Signals the running daemon to unhook and exit |
+| `rect doctor` | Reports daemon state, elevation, native Snap setting, DPI mode and monitors |
 
-# Start detached in the background
-rect start
+## Checks
 
-# Check whether daemon is running
-rect status
-
-# Trigger an action directly (even without daemon running)
-rect exec left-half
-
-# Stop background daemon
-rect stop
-
-# Check environment (DPI awareness, elevation/UIPI, native Snap status)
-rect doctor
+```powershell
+cargo fmt --check
+cargo clippy --all-targets
+cargo test
 ```
 
 ## Notes
 
-- **Elevated (Admin) windows:** Windows UIPI prevents a non-elevated process from intercepting keys or moving elevated windows (e.g., Task Manager, Admin Terminal). Run `rect start` from an elevated shell or register an elevated logon task if you want Admin windows managed too.
-- **No GUI / No custom config:** Built intentionally as a minimal personal CLI tool with hardcoded Rectangle defaults.
+- **Elevated windows:** Windows UIPI blocks a standard-privilege process from moving elevated windows (Task Manager, Admin Terminal). `rect doctor` reports your privilege level; start `rect` from an elevated shell when you want Admin windows managed.
+- **Fullscreen bypass:** Borderless fullscreen windows and exclusive Direct3D apps are left alone.
+
+## Docs
+
+| File | What it covers |
+| --- | --- |
+| [PLAN.md](PLAN.md) | Scope, design decisions, Win32 invariants, milestones and risks |

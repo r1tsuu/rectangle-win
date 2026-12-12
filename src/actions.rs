@@ -3,7 +3,7 @@ use clap::ValueEnum;
 /// All supported Rectangle window actions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ValueEnum)]
 #[repr(usize)]
-pub enum WindowAction {
+pub(crate) enum WindowAction {
     LeftHalf = 1,
     RightHalf = 2,
     TopHalf = 3,
@@ -27,7 +27,7 @@ pub enum WindowAction {
 }
 
 impl WindowAction {
-    pub fn from_id(id: usize) -> Option<Self> {
+    pub(crate) fn from_id(id: usize) -> Option<Self> {
         match id {
             1 => Some(Self::LeftHalf),
             2 => Some(Self::RightHalf),
@@ -53,7 +53,7 @@ impl WindowAction {
         }
     }
 
-    pub fn id(self) -> usize {
+    pub(crate) fn id(self) -> usize {
         self as usize
     }
 }

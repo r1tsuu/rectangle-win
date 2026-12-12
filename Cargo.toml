@@ -2,30 +2,71 @@
 name = "rectangle-win"
 version = "0.1.0"
 edition = "2024"
-description = "Headless CLI-only Rectangle window manager for Windows with macOS keybindings and Windows Snap shortcut suppression"
+rust-version = "1.100"
+publish = false
+description = "Headless CLI Rectangle window manager for Windows with macOS keybindings and Snap suppression"
 
 [[bin]]
 name = "rect"
 path = "src/main.rs"
 
+# Every dependency earns its place: the reason is on its line.
 [dependencies]
+# Contextual error propagation at the binary boundary.
 anyhow = "1.0"
+# Subcommand and flag parsing for the `rect` CLI.
 clap = { version = "4.6", features = ["derive"] }
+# Non-blocking handoff from the WH_KEYBOARD_LL hook thread to the window worker thread.
 crossbeam-channel = "0.5"
+# Structured diagnostics for the daemon and CLI.
 tracing = "0.1"
+# RUST_LOG filtering and terminal formatting for `tracing`.
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [target.'cfg(windows)'.dependencies]
+# Win32 hooks, DWM frame bounds, monitor enumeration, DPI, and session notifications.
 windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_Console",
     "Win32_System_LibraryLoader",
+    "Win32_System_RemoteDesktop",
     "Win32_System_Threading",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[lints.rust]
+missing_debug_implementations = "deny"
+unused_must_use = "deny"
+warnings = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "deny", priority = -1 }
+# Short allow list for `pedantic`.
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+# Project rules.
+unwrap_used = "deny"
+expect_used = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+dbg_macro = "deny"
+todo = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
 
 [profile.release]
 lto = true
