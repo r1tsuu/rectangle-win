@@ -38,6 +38,14 @@ One-command install from the newest GitHub Release (downloads `rect.exe`, verifi
 irm https://raw.githubusercontent.com/r1tsuu/rectangle-win/main/install.ps1 | iex
 ```
 
+> **Unsigned alpha note:** Prebuilt alpha binaries are not code-signed yet, so Windows Defender may flag downloaded binaries that install `WH_KEYBOARD_LL`. If you have Rust installed, building locally avoids downloaded-binary reputation warnings:
+>
+> ```powershell
+> cargo install --git https://github.com/r1tsuu/rectangle-win
+> rect autostart install
+> rect start
+> ```
+
 ## Getting started
 
 The toolchain is pinned in [rust-toolchain.toml](rust-toolchain.toml) (Rust 1.100.1, edition 2024).

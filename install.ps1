@@ -70,6 +70,12 @@ if (($env:Path -split ';') -notcontains $InstallDir) {
 }
 
 & $TargetExe autostart install
+if ($LASTEXITCODE -ne 0) {
+    throw "rect autostart install failed with exit code $LASTEXITCODE"
+}
 & $TargetExe start
+if ($LASTEXITCODE -ne 0) {
+    throw "rect start failed with exit code $LASTEXITCODE"
+}
 
 Write-Host "Installed rect $($release.tag_name) to $TargetExe"
