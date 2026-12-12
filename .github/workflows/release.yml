@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets
+      - run: cargo test
+      - run: cargo build --release
+      - name: Package release assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/rect.exe dist/rect.exe
+          Copy-Item install.ps1 dist/install.ps1
+          Compress-Archive -Force -Path dist/rect.exe, README.md, LICENSE -DestinationPath dist/rect-x86_64-pc-windows-msvc.zip
+          $files = @('rect.exe', 'rect-x86_64-pc-windows-msvc.zip', 'install.ps1')
+          $lines = foreach ($f in $files) {
+            $h = (Get-FileHash -Algorithm SHA256 -Path "dist/$f").Hash.ToLowerInvariant()
+            "$h  $f"
+          }
+          $lines | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+      - name: Upload GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $assets = @(
+            'dist/rect.exe',
+            'dist/rect-x86_64-pc-windows-msvc.zip',
+            'dist/install.ps1',
+            'dist/SHA256SUMS.txt'
+          )
+          $prerelease = @()
+          if ($tag -match '-') {
+            $prerelease = @('--prerelease')
+          }
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --clobber
+          } else {
+            gh release create $tag @assets --title "rectangle-win $tag" --generate-notes @prerelease
+          }

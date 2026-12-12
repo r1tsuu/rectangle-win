@@ -30,11 +30,19 @@ While the daemon runs, `WH_KEYBOARD_LL` eats these chords and injects an unassig
 | `Win+Alt+↑/↓` | Windows 11 top/bottom half snap |
 | `Win+Z` | Windows 11 Snap Layouts flyout |
 
+## Install
+
+One-command install from the newest GitHub Release (downloads `rect.exe`, verifies SHA-256, adds `%LOCALAPPDATA%\rect\bin` to `PATH`, registers logon autostart and starts the daemon):
+
+```powershell
+irm https://raw.githubusercontent.com/r1tsuu/rectangle-win/main/install.ps1 | iex
+```
+
 ## Getting started
 
 The toolchain is pinned in [rust-toolchain.toml](rust-toolchain.toml) (Rust 1.100.1, edition 2024).
 
-Install `rect` onto `PATH` via Cargo, or run it from the repo root with the `cargo rect` alias in [.cargo/config.toml](.cargo/config.toml):
+To build from source instead, install `rect` via Cargo or run from the repo root with the `cargo rect` alias in [.cargo/config.toml](.cargo/config.toml):
 
 ```powershell
 cargo install --path .
@@ -74,3 +82,4 @@ cargo test
 | File | What it covers |
 | --- | --- |
 | [PLAN.md](PLAN.md) | Scope, design decisions, Win32 invariants, milestones and risks |
+| [LICENSE](LICENSE) | MIT license |
